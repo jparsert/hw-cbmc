@@ -17,6 +17,11 @@ static int isatty(int) { return 0; }
 
 using tokent = verilog_preprocessor_tokenizert::tokent;
 
+#define RETAIN_COMMENT() \
+  if(static_cast<const verilog_preprocessor_scannert &>( \
+       FLEX_CLASS_NAME::from_extra(yyget_extra(yyscanner))).retain_comments) \
+    return tokent::COMMENT
+
 // The scanner is reentrant; its "extra" data is the flex_interfacet
 // wrapper (a verilog_preprocessor_scannert), reached via yyget_extra.
 #define YY_INPUT(buf, result, max_size)                          \
@@ -36,8 +41,8 @@ EOL		\r?\n
 
 %%
 
-<INITIAL>"//"		{ BEGIN SLCOMMENT; /* single-line comment */ }
-<INITIAL>"/*"           { BEGIN MLCOMMENT; /* multi-line comment */ }
+<INITIAL>"//"		{ BEGIN SLCOMMENT; RETAIN_COMMENT(); }
+<INITIAL>"/*"           { BEGIN MLCOMMENT; RETAIN_COMMENT(); }
 <INITIAL>{String}	{ return tokent::STRING_LITERAL; }
 <INITIAL>{Identifier}	{ return tokent::IDENTIFIER; }
 <INITIAL>"&&"		{ return tokent::AMPERSAND_AMPERSAND; }
@@ -59,14 +64,14 @@ EOL		\r?\n
 			  else
 			  {
 			    BEGIN INITIAL;
-			    yyless(1); /* rescan the \n as a newline token */
+			    yyless(1); RETAIN_COMMENT(); /* rescan the \n as a newline token */
 			  }
 			}
-<SLCOMMENT>.		{ /* just eat up */ }
+<SLCOMMENT>.		{ RETAIN_COMMENT(); }
 <SLCOMMENT><<EOF>>      { /* we allow that */ BEGIN INITIAL; }
 <MLCOMMENT>{EOL}	{ return '\n'; }
-<MLCOMMENT>"*/"         { BEGIN INITIAL; /* comment done */ }
-<MLCOMMENT>.		{ /* just eat up */ }
+<MLCOMMENT>"*/"         { BEGIN INITIAL; RETAIN_COMMENT(); /* comment done */ }
+<MLCOMMENT>.		{ RETAIN_COMMENT(); }
 <MLCOMMENT><<EOF>>      { throw verilog_preprocessor_errort() << "EOF inside a comment"; }
 
 %%

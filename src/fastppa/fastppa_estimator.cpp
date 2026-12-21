@@ -174,7 +174,8 @@ static power_estimatet power_estimate(
 
 int run_fastppa_estimation(
   const cmdlinet &cmdline,
-  message_handlert &message_handler)
+  message_handlert &message_handler,
+  fastppa_resultt *metrics)
 {
   // Determine process node
   std::string process = "45nm";
@@ -268,6 +269,13 @@ int run_fastppa_estimation(
   out << " (" << std::setprecision(3) << reg_to_reg_ps / 1000.0 << " ns)\n";
   double period_ps = 1e12 / clock_freq;
   double slack = period_ps - reg_to_reg_ps;
+  if(metrics)
+    *metrics = {
+      result.total_area_um2,
+      reg_to_reg_ps,
+      power.total_mw(),
+      slack,
+      effective_toggle};
   out << std::setprecision(1);
   out << "  Clock period:        " << period_ps << " ps";
   out << " (" << clock_freq / 1e6 << " MHz)\n";

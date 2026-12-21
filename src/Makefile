@@ -1,9 +1,9 @@
-DIRS = ebmc hw-cbmc fastppa temporal-logic trans-word-level trans-netlist \
+DIRS = ebmc vrs hw-cbmc fastppa temporal-logic trans-word-level trans-netlist \
        verilog vhdl smvlang old-ic3 ic3 aiger btor vlindex vlsim
 
 CPROVER_DIR:=../lib/cbmc/src
 
-all: hw-cbmc.dir ebmc.dir fastppa.dir vlindex.dir vlsim.dir
+all: hw-cbmc.dir ebmc.dir fastppa.dir vlindex.dir vlsim.dir vrs.dir
 
 .PHONY: $(patsubst %, %.dir, $(DIRS))
 $(patsubst %, %.dir, $(DIRS)):
@@ -31,12 +31,14 @@ vlindex.dir: ebmc.dir cprover.dir verilog.dir
 
 vlsim.dir: ebmc.dir trans-word-level.dir cprover.dir verilog.dir
 
+vrs.dir: fastppa.dir
+CBMC_TARGET = cbmc.dir
 # building cbmc proper
 .PHONY: cprover.dir
 cprover.dir:
 	$(MAKE) $(MAKEARGS) -C $(CPROVER_DIR) \
   CP_EXTRA_CXXFLAGS='-I ../../../../src -DLOCAL_IREP_IDS=\<hw_cbmc_irep_ids.h\>' \
-  cbmc.dir
+  $(CBMC_TARGET)
 
 .PHONY: clean
 clean: $(patsubst %, %_clean, $(DIRS)) cprover_clean

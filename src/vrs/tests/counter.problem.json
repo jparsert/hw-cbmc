@@ -1,0 +1,4 @@
+{
+  "baseline": [],
+  "alternatives": ["q <= 3", "!step", "q <= 7"]
+}

@@ -41,6 +41,7 @@ public:
       NONE = 256,
       IDENTIFIER,
       STRING_LITERAL,
+      COMMENT,
       // the Boolean connectives of `ifdef conditions (1800-2023 22.6)
       AMPERSAND_AMPERSAND,       // &&
       VERTICAL_BAR_VERTICAL_BAR, // ||
@@ -130,15 +131,19 @@ public:
 
   // see verilog_preprocessor_token_sourcet::in_macro_text
   const bool &in_macro_text;
+  // Source-preserving AST emitters need comments as trivia. Normal
+  // preprocessing consumes them exactly as before.
+  bool retain_comments = false;
 };
 
 class verilog_preprocessor_tokenizert
   : public verilog_preprocessor_token_sourcet
 {
 public:
-  explicit verilog_preprocessor_tokenizert(std::istream &_in)
+  explicit verilog_preprocessor_tokenizert(std::istream &_in, bool retain_comments=false)
     : scanner(_in, in_macro_text)
   {
+    scanner.retain_comments=retain_comments;
   }
 
 protected:

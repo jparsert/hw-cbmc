@@ -6,6 +6,7 @@ src/smvlang/smv_y.output
 src/smvlang/smv_y.tab.cpp
 src/smvlang/smv_y.tab.h
 src/verilog/verilog_main_parser_lex.yy.cpp
+src/verilog/verilog_lex.yy.cpp
 src/verilog/verilog_preprocessor_lex.yy.cpp
 src/verilog/verilog_y.output
 src/verilog/verilog_y.tab.cpp
@@ -36,3 +37,12 @@ regression/vhdl/**/modules.xml
 lean/*/.lake/
 lean/buechi/lake-manifest.json
 lean/bdd_engine/lake-manifest.json
+
+src/vrs/vrs
+/src/vrs/runs/
+/src/vrs/verification/__pycache__/
+/src/ebmc/ebmc_version.cpp
+/src/vhdl/library_standard.inc
+/src/vhdl/vhdl_lex.yy.cpp
+/src/vhdl/vhdl_y.output
+/.build/vrs-minisat/
