@@ -744,8 +744,11 @@ void verilog_transition_relationt::convert_definitions(
 
       exprt lhs = symbol_expr(symbol, true); // next state
 
-      trans.trans().add_to_operands(
-        equal_exprt{std::move(lhs), std::move(lowered_value)});
+      equal_exprt update{std::move(lhs), std::move(lowered_value)};
+      const auto event = rtl.event_controls.find(identifier);
+      if(event != rtl.event_controls.end())
+        update.set("#verilog_event_control", event->second);
+      trans.trans().add_to_operands(std::move(update));
 
       // This is a proper state variable.
       symbol.is_state_var = true;

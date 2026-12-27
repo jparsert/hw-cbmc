@@ -957,3 +957,29 @@ estimation_resultt estimate(
 
   return result;
 }
+
+// Leakage power: ~0.1 mW per 1000 µm² at the 45nm baseline.
+static constexpr double LEAKAGE_MW_PER_UM2 = 0.0001;
+
+// Clock tree power as a fraction of dynamic power: ~30-35% for advanced
+// nodes (which have a high wire-delay fraction), ~25% otherwise.
+static constexpr double CLOCK_TREE_FRACTION_ADVANCED = 0.35;
+static constexpr double CLOCK_TREE_FRACTION_MATURE = 0.25;
+
+power_estimatet power_estimate(
+  const estimation_resultt &result,
+  const technology_dbt &tech,
+  double clock_freq,
+  double effective_toggle)
+{
+  power_estimatet power;
+  power.dynamic_mw =
+    result.total_energy_fj * clock_freq * effective_toggle / 1e9;
+  power.leakage_mw =
+    result.total_area_um2 * LEAKAGE_MW_PER_UM2 * tech.leakage_scale();
+  double clock_tree_fraction = tech.wire_delay_fraction() > 0.3
+                                 ? CLOCK_TREE_FRACTION_ADVANCED
+                                 : CLOCK_TREE_FRACTION_MATURE;
+  power.clock_tree_mw = power.dynamic_mw * clock_tree_fraction;
+  return power;
+}

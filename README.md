@@ -10,6 +10,10 @@ the absence of bugs.
 
 For full information see [cprover.org](http://www.cprover.org/ebmc/).
 
+[VRO (Verified RTL Optimisation)](src/vro/README.md) is a separate
+driver for arithmetic narrowing, FastPPA estimation and in-memory model equivalence using EBMC.
+Build it with `make -C src vro.dir`.
+
 Usage
 =====
 

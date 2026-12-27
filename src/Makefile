@@ -1,9 +1,9 @@
-DIRS = ebmc hw-cbmc fastppa temporal-logic trans-word-level trans-netlist \
+DIRS = vro ebmc hw-cbmc fastppa temporal-logic trans-word-level trans-netlist \
        verilog vhdl smvlang old-ic3 ic3 aiger btor vlindex vlsim
 
 CPROVER_DIR:=../lib/cbmc/src
 
-all: hw-cbmc.dir ebmc.dir fastppa.dir vlindex.dir vlsim.dir
+all: vro.dir hw-cbmc.dir ebmc.dir fastppa.dir vlindex.dir vlsim.dir
 
 .PHONY: $(patsubst %, %.dir, $(DIRS))
 $(patsubst %, %.dir, $(DIRS)):
@@ -23,6 +23,8 @@ endif
 
 hw-cbmc.dir: ebmc.dir trans-word-level.dir trans-netlist.dir verilog.dir \
          vhdl.dir smvlang.dir cprover.dir temporal-logic.dir
+
+vro.dir: fastppa.dir
 
 fastppa.dir: ebmc.dir trans-word-level.dir trans-netlist.dir verilog.dir \
          smvlang.dir aiger.dir temporal-logic.dir cprover.dir

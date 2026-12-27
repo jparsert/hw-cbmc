@@ -15,6 +15,7 @@ Author: Daniel Kroening, kroening@kroening.com
 
 #include "ebmc_version.h"
 #include "output_verilog.h"
+#include "rtl_export.h"
 
 #include <iostream>
 
@@ -154,7 +155,7 @@ int show_transt::show_trans_verilog_rtl(std::ostream &out)
   try
   {
     verilog_header(out, "Verilog RTL");
-    output_verilog(*transition_system.main_symbol);
+    out << export_rtl(transition_system, {}).text;
   }
   
   catch(const std::string &e)

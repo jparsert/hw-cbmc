@@ -199,6 +199,10 @@ public:
 
   identifier_mapt identifier_map;
 
+  // Preserve elaborated event controls for RTL consumers. The sampled
+  // transition semantics remain independent of edge and clock identity.
+  std::map<irep_idt, exprt> event_controls;
+
   /// the declared state-holding variables, including those
   /// that are not assigned; unassigned variables hold their value
   std::set<irep_idt> variables;

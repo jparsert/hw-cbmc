@@ -34,6 +34,7 @@ SRC = \
       neural_liveness.cpp \
       output_smv_word_level.cpp \
       output_verilog.cpp \
+      rtl_export.cpp \
       property_checker.cpp \
       random_traces.cpp \
       ranking_function.cpp \

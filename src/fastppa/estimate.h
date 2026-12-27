@@ -53,4 +53,22 @@ estimation_resultt estimate(
   const std::vector<symbol_exprt> &state_vars,
   const technology_dbt &tech);
 
+struct power_estimatet
+{
+  double dynamic_mw = 0;
+  double clock_tree_mw = 0;
+  double leakage_mw = 0;
+
+  double total_mw() const
+  {
+    return dynamic_mw + clock_tree_mw + leakage_mw;
+  }
+};
+
+power_estimatet power_estimate(
+  const estimation_resultt &result,
+  const technology_dbt &tech,
+  double clock_freq,
+  double effective_toggle);
+
 #endif // CPROVER_FASTPPA_ESTIMATE_H

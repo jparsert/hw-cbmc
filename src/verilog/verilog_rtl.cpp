@@ -4392,6 +4392,19 @@ void verilog_rtl_buildert::build_always(const verilog_always_baset &always)
 
   property_context = old_context;
 
+  if(clocked)
+  {
+    const auto &guard = to_verilog_event_guard(always.statement()).guard();
+    for(const auto &entry : state.values)
+    {
+      if(is_cycle_local(entry.first))
+        continue;
+      auto inserted = rtl.event_controls.emplace(entry.first, guard);
+      if(!inserted.second && inserted.first->second != guard)
+        inserted.first->second = nil_exprt(); // incompatible slice controls
+    }
+  }
+
   commit(
     state,
     clocked ? kindt::STATE_HOLDING : kindt::WIRE,
