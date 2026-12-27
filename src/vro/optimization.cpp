@@ -5,6 +5,7 @@ Module: VRO context-guided optimisation
 \*******************************************************************/
 
 #include "optimization.h"
+#include "verification/candidate.h"
 
 #include <ebmc/ebmc_error.h>
 
@@ -15,6 +16,8 @@ Module: VRO context-guided optimisation
 #include "transformation.h"
 #include "variant.h"
 
+#include <util/replace_symbol.h>
+#include <util/simplify_expr.h>
 #include <cmath>
 #include <iostream>
 #include <set>
@@ -63,7 +66,8 @@ compose(const transition_systemt &original, const std::vector<proposalt> &edits)
 // Drop only the selected payload equalities from the inductive relation.
 // Free initial values remain paired and all outputs are compared every cycle.
 static productt relational_product(
-  const transition_systemt &original, const transition_systemt &variant,
+  const transition_systemt &original,
+  const transition_systemt &variant,
   const std::vector<proposalt> &edits)
 {
   std::set<irep_idt> divergent;
@@ -71,6 +75,53 @@ static productt relational_product(
     if(edit.method == "sequential-branch")
       divergent.insert(edit.target);
   return build_product(original, variant, true_exprt(), divergent);
+}
+
+// A proved parent invariant plus a universal implication over the RHS
+// inputs establishes pointwise equality on every reachable reference step.
+// For acyclic total definitions the reference valuation then satisfies every
+// changed equation simultaneously, giving identical outputs and next state.
+static bool local_equality(
+  const transition_systemt &original,
+  const proposalt &edit,
+  const ebmc_solver_factoryt &factory,
+  message_handlert &ui)
+{
+  if(
+    edit.resize || edit.method == "sequential-branch" ||
+    edit.expected.type() != edit.replacement.type())
+    return false;
+  const equal_exprt equal(edit.expected, edit.replacement);
+  if(edit.condition == equal)
+    return true;
+  if(!edit.operand_site)
+    return false;
+  const namespacet ns(original.symbol_table);
+  auto solver = factory(ns, ui);
+  auto &decision = solver.decision_procedure();
+  decision.set_to_true(edit.condition);
+  // Equal inputs suffice for the same typed operation. Avoid encoding
+  // two multiplier circuits just to prove equality of their operands.
+  auto skeleton = edit.expected;
+  if(
+    (skeleton.id() == ID_mult || skeleton.id() == ID_plus ||
+     skeleton.id() == ID_minus) &&
+    skeleton.operands().size() == 2 && edit.replacement.operands().size() == 2)
+  {
+    skeleton.operands() = edit.replacement.operands();
+    if(
+      skeleton == edit.replacement &&
+      edit.expected.operands()[0].type() == skeleton.operands()[0].type() &&
+      edit.expected.operands()[1].type() == skeleton.operands()[1].type())
+    {
+      decision.set_to_false(and_exprt(
+        equal_exprt(edit.expected.operands()[0], skeleton.operands()[0]),
+        equal_exprt(edit.expected.operands()[1], skeleton.operands()[1])));
+      return decision() == decision_proceduret::resultt::D_UNSATISFIABLE;
+    }
+  }
+  decision.set_to_false(equal);
+  return decision() == decision_proceduret::resultt::D_UNSATISFIABLE;
 }
 
 optimization_resultt optimize(
@@ -88,6 +139,8 @@ optimization_resultt optimize(
   if(!options.instance.empty())
   {
     scope = resolve_instance(original, options.instance);
+    if(!target.empty() && !scope->contains(target))
+      throw ebmc_errort() << "Target outside selected instance: " << target;
     out << "Target instance: " << scope->path << '\n';
   }
   if(width && !*width)
@@ -109,8 +162,11 @@ optimization_resultt optimize(
   range_findert find_ranges;
   if(options.range_search != "baseline")
     find_ranges = [&](const target_filtert &filter)
-    { return search_ranges(design, filter, options, factory, ui, ranges, sites); };
-  const auto proposals = optimizer.discover(design, selected, width, find_ranges);
+    {
+      return search_ranges(design, filter, options, factory, ui, ranges, sites);
+    };
+  const auto proposals =
+    optimizer.discover(design, selected, width, find_ranges);
   const auto discovery_seconds = elapsed(discovery_start);
   const bool power = options.objective == objectivet::POWER;
   const auto score = [power](const costt &candidate)
@@ -135,6 +191,7 @@ optimization_resultt optimize(
   auto &accepted = result.accepted;
   std::set<irep_idt> changed;
   auto &unknown = result.inconclusive;
+  bool all_local = true;
   for(const auto &edit : proposals)
   {
     if(!selected(edit.target) || changed.count(edit.target))
@@ -158,69 +215,147 @@ optimization_resultt optimize(
       out << "Uses: " << clause << '\n';
     // No proposed restriction enters the baseline. A failed trial leaves
     // both the original and the previously proved composition unchanged.
-    const bool relational = edit.method == "sequential-branch";
-    auto context = options.induction.run(
-      "context",
-      out,
-      [&](auto depth)
-      {
-        if(relational)
-        {
-          const auto isolated = compose(original, {edit});
-          const auto pair = relational_product(original, isolated, {edit});
-          return validate_context(
-            pair.system, and_exprt(pair.output_agreement, pair.state_agreement),
-            depth, factory, ui);
-        }
-        return validate_context(original, edit.condition, depth, factory, ui);
-      },
-      &record.context);
-    if(!context.is_proved())
-    {
-      out << "Context: " << context.status_as_string() << '\n';
-      record.outcome = context.is_refuted() || context.is_refuted_with_bound()
-                         ? "context_refuted"
-                         : "context_unknown";
-      unknown |= !context.is_refuted() && !context.is_refuted_with_bound();
-      if(options.trace && relational)
-      {
-        const auto isolated = compose(original, {edit});
-        const auto pair = relational_product(original, isolated, {edit});
-        show_witness(context, pair.system, ui);
-      }
-      else if(options.trace)
-        show_witness(context, original, ui);
-      continue;
-    }
-    out << "Context: GUARANTEED\n";
     auto trial = accepted;
     trial.push_back(edit);
     auto variant = compose(original, trial);
-    auto product = relational_product(original, variant, trial);
-    // The reference keeps its original identifiers in the product. Prove
-    // the operand bounds jointly with output agreement so induction can
-    // exclude unreachable wide states. Never constrain the transition
-    // relation, inputs or initial states with these conjectures.
-    for(const auto &candidate : trial)
-      if(candidate.operand_site)
-        product.output_agreement =
-          and_exprt(product.output_agreement, candidate.condition);
-    auto proof = options.induction.run(
-      "equivalence",
+    const auto verification_start = clock::now();
+    const bool verified = verify_candidate(
+      options.candidate_ms,
+      record,
       out,
-      [&](auto depth)
-      { return check_equivalence(product, depth, factory, ui); },
-      &record.equivalence);
-    out << "Unconditional model equivalence: " << proof.status_as_string()
-        << '\n';
-    if(!proof.is_proved())
+      [&]()
+      {
+        const bool relational = edit.method == "sequential-branch";
+        auto budget = options.induction;
+        if(relational)
+        {
+          budget.limit =
+            std::min<std::size_t>(budget.limit, options.payload_depth);
+          budget.first = std::min(budget.first, budget.limit);
+        }
+        auto context = budget.run(
+          "context",
+          out,
+          [&](auto depth)
+          {
+            if(relational)
+            {
+              const auto isolated = compose(original, {edit});
+              const auto pair = relational_product(original, isolated, {edit});
+              auto verdict = validate_context(
+                pair.system,
+                and_exprt(pair.output_agreement, pair.state_agreement),
+                depth,
+                factory,
+                ui);
+              if(
+                verdict.witness_trace &&
+                (verdict.is_refuted() || verdict.is_refuted_with_bound()))
+              {
+                const auto &trace = *verdict.witness_trace;
+                record.frame = trace.get_min_failing_timeframe();
+                if(record.frame)
+                {
+                  replace_symbolt values;
+                  for(const auto &a :
+                      trace.states.at(*record.frame).assignments)
+                    if(
+                      a.lhs.id() == ID_symbol && a.rhs.is_constant() &&
+                      a.lhs.type() == a.rhs.type())
+                      values.insert(to_symbol_expr(a.lhs), a.rhs);
+                  const namespacet ns(pair.system.symbol_table);
+                  auto inspect = [&](const exprt &relation, const char *kind)
+                  {
+                    relation.visit_pre(
+                      [&](const exprt &eq)
+                      {
+                        if(!record.signal.empty() || eq.id() != ID_equal)
+                          return;
+                        auto test = eq;
+                        values(test);
+                        if(simplify_expr(test, ns).is_false())
+                        {
+                          record.signal =
+                            id2string(to_symbol_expr(to_equal_expr(eq).lhs())
+                                        .identifier());
+                          record.difference = kind;
+                        }
+                      });
+                  };
+                  record.difference = "unresolved";
+                  inspect(pair.output_agreement, "output");
+                  inspect(pair.state_agreement, "state");
+                }
+              }
+              return verdict;
+            }
+            return validate_context(
+              original, edit.condition, depth, factory, ui);
+          },
+          &record.context);
+        if(!context.is_proved())
+        {
+          out << "Context: " << context.status_as_string() << '\n';
+          record.outcome =
+            context.is_refuted() || context.is_refuted_with_bound()
+              ? "context_refuted"
+              : "context_unknown";
+          if(options.trace && relational)
+          {
+            const auto isolated = compose(original, {edit});
+            const auto pair = relational_product(original, isolated, {edit});
+            show_witness(context, pair.system, ui);
+          }
+          else if(options.trace)
+            show_witness(context, original, ui);
+          return false;
+        }
+        out << "Context: GUARANTEED\n";
+        const auto local_start = clock::now();
+        if(
+          options.compositional && all_local &&
+          local_equality(original, edit, factory, ui))
+        {
+          validate_predicate(variant, true_exprt());
+          record.proof_method = "rhs-congruence";
+          record.equivalence.push_back({0, "PROVED", elapsed(local_start)});
+          out << "Unconditional model equivalence: PROVED (RHS congruence)\n";
+          return true;
+        }
+        record.proof_method = "product";
+        auto product = relational_product(original, variant, trial);
+        // The reference keeps its original identifiers in the product. Prove
+        // the operand bounds jointly with output agreement so induction can
+        // exclude unreachable wide states. Never constrain the transition
+        // relation, inputs or initial states with these conjectures.
+        for(const auto &candidate : trial)
+          if(candidate.operand_site)
+            product.output_agreement =
+              and_exprt(product.output_agreement, candidate.condition);
+        auto proof = options.induction.run(
+          "equivalence",
+          out,
+          [&](auto depth)
+          { return check_equivalence(product, depth, factory, ui); },
+          &record.equivalence);
+        out << "Unconditional model equivalence: " << proof.status_as_string()
+            << '\n';
+        if(!proof.is_proved())
+        {
+          record.outcome = proof.is_refuted() || proof.is_refuted_with_bound()
+                             ? "equivalence_refuted"
+                             : "equivalence_unknown";
+          if(options.trace)
+            show_witness(proof, product.system, ui);
+          return false;
+        }
+        return true;
+      });
+    record.verification_seconds = elapsed(verification_start);
+    if(!verified)
     {
-      record.outcome = proof.is_refuted() || proof.is_refuted_with_bound()
-                         ? "equivalence_refuted"
-                         : "equivalence_unknown";
-      unknown |= !proof.is_refuted() && !proof.is_refuted_with_bound();
-      if(options.trace)
-        show_witness(proof, product.system, ui);
+      unknown |= record.outcome != "context_refuted" &&
+                 record.outcome != "equivalence_refuted";
       continue;
     }
     const auto cost_start = clock::now();
@@ -241,6 +376,7 @@ optimization_resultt optimize(
     }
     record.outcome = "accepted";
     record.accepted = true;
+    all_local &= record.proof_method == "rhs-congruence";
     accepted = std::move(trial);
     changed.insert(edit.target);
     best = trial_cost;

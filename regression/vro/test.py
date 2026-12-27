@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -128,6 +129,7 @@ class Inspection(unittest.TestCase):
             combined = run("interaction")
             rejected = next(t for t in combined["trials"] if t["outcome"]=="equivalence_refuted")
             self.assertFalse(rejected["accepted"])
+            self.assertEqual(rejected["proof_method"],"product")
             self.assertEqual(rejected["context"][-1]["status"],"PROVED")
 
     def test_repair_and_divergence(self):
@@ -166,6 +168,143 @@ class Inspection(unittest.TestCase):
             self.assertEqual(exposed["accepted"], 0)
             for trial in exposed["trials"]:
                 self.assertEqual(trial["outcome"], "context_refuted")
+
+                self.assertEqual(trial["difference"], "output")
+                self.assertTrue(trial["signal"].endswith(".y"))
+            hidden = run("hidden_copy", "--payload-depth", "4")
+            self.assertTrue(hidden["trials"])
+            for trial in hidden["trials"]:
+                self.assertEqual(trial["difference"], "state")
+                self.assertTrue(trial["signal"].endswith(".saved"))
+                self.assertGreaterEqual(trial["frame"], 2)
+
+    def test_finite_product(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            def run(top, *flags):
+                path = folder / "stats.json"
+                self.invoke("--optimise", "--top", top, "--target-instance", top+".u",
+                            "--objective", "power", "--stats-file", path,
+                            HERE/"repair.sv", *flags)
+                return json.loads(path.read_text())
+            report = run("small_set", "--export-dir", folder/"rtl")
+            stats = report["statistics"]
+            self.assertEqual(stats["product_sites"], 2)
+            self.assertEqual(stats["product_complete"], 1)
+            self.assertEqual(stats["product_reused"], 1)
+            self.assertEqual(report["accepted"], 2)
+            for trial in report["trials"]:
+                if trial["accepted"]:
+                    self.assertEqual(trial["method"], "finite-product")
+                    self.assertIn("<<", trial["replacement"])
+                    self.assertIn("+", trial["replacement"])
+                    for stage in ("context", "equivalence"):
+                        self.assertEqual(trial[stage][-1]["status"], "PROVED")
+            self.assertEqual(run("small_set", "--domain-limit", "0")["accepted"], 0)
+            free = run("unrestricted", "--domain-limit", "1")
+            self.assertEqual(free["statistics"]["product_domains"], 1)
+            self.assertEqual(free["statistics"]["product_complete"], 0)
+            self.assertEqual(free["accepted"], 0)
+
+    def test_opportunities(self):
+        src = HERE / "repair.sv"
+        roots = json.loads(self.invoke("--roots",src))
+        self.assertIn("twice",roots)
+        self.assertNotIn("arithmetic_arm",roots)
+        inventory = json.loads(self.invoke("--opportunities","--json","--top","twice",src))
+        site, = [s for s in inventory if s["operation"]=="multiply"]
+        self.assertEqual(site["contexts"],["twice","twice.u"])
+        self.assertEqual(site["width"],8)
+        self.assertEqual(site["guards"],["twice.u.sel"])
+        self.assertEqual(site["path"],[1])
+        self.assertIn("finite-product",site["methods"])
+        self.assertGreater(site["energy_fj"],0)
+        flat = json.loads(self.invoke("--opportunities","--top","products",src))
+        self.assertEqual(len(flat),2)
+        self.assertTrue(all(s["contexts"]==["products"] for s in flat))
+        self.invoke("--opportunities","--optimise","--top","products",src,success=False)
+        self.invoke("--optimise","--top","products","--target","products.y",src)
+        self.invoke("--optimise","--top","small_set","--target-instance","small_set.u",
+                    "--target","small_set.k",src,success=False,error="outside selected instance")
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/"stats.json"
+            self.invoke("--optimise","--top","small_set","--target","small_set.u.y",
+                        "--objective","power","--stats-file",path,src)
+            edits = [t["target"] for t in json.loads(path.read_text())["trials"] if t["accepted"]]
+            self.assertEqual(edits,["Verilog::$root.small_set.u.y"])
+
+    def test_demand_and_shifts(self):
+        src = HERE / "demand.sv"
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            def run(top,*flags):
+                path = folder / "stats.json"
+                self.invoke("--optimise","--top",top,"--stats-file",path,src,*flags)
+                return json.loads(path.read_text())
+            def inventory(top):
+                return json.loads(self.invoke("--opportunities","--top",top,src))
+            for top, bits in (("low",4),("high",8)):
+                mul, = [s for s in inventory(top) if s["operation"]=="multiply"]
+                self.assertEqual(mul["demanded_low_bits"],bits)
+            low = run("low","--target-instance","low.u","--objective","power",
+                      "--export-dir",folder/"low")
+            edit, = [t for t in low["trials"] if t["accepted"]]
+            self.assertEqual((edit["method"], edit["new_width"]),("result-precision",4))
+            high = run("high","--target-instance","high.u")
+            self.assertFalse(any(t["method"]=="result-precision" for t in high["trials"]))
+            align = run("aligned","--target-instance","aligned.u","--export-dir",folder/"aligned")
+            shift, = [t for t in align["trials"] if t["accepted"]]
+            self.assertEqual(shift["method"],"finite-shift")
+            for name in ("aligned","low"):
+                info = json.loads((folder/name/"export.json").read_text())
+                self.assertEqual(info["round_trip"],"PROVED")
+            self.assertEqual(run("aligned","--domain-limit","0")["statistics"]["shift_domains"],0)
+            free = run("barrel")
+            self.assertEqual(free["statistics"]["shift_complete"],0)
+            report = run("aligner","--target-instance","aligner.u")
+            self.assertEqual(report["statistics"]["shift_domains"],1)
+            trials = [t for t in report["trials"] if t["method"]=="finite-shift"]
+            self.assertEqual(len(trials),3)
+            for t in trials + [edit,shift]:
+                for stage in ("context","equivalence"):
+                    self.assertEqual(t[stage][-1]["status"],"PROVED")
+            products = [s for s in inventory("classify") if s["operation"]=="multiply"]
+            variable = [s for s in products if s["classification"]=="variable"]
+            self.assertEqual(len(variable),2)
+            self.assertEqual(len({s["expression_id"] for s in variable}),1)
+            distance, = [s for s in products if s["role"]=="shift_distance"]
+            self.assertNotIn("finite-product",distance["methods"])
+            self.assertEqual(distance["classification"],"constant_operand")
+
+    def test_compound_domain(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/"stats.json"
+            self.invoke("--optimise","--top","lane_parent","--target-instance","lane_parent.u",
+                        "--stats-file",path,HERE/"demand.sv")
+            report = json.loads(path.read_text())
+            self.assertEqual(report["statistics"]["shift_complete"],1)
+            domain = [d for d in report["discovery"] if d["kind"]=="finite-domain"]
+            self.assertEqual([d["status"] for d in domain],["REFUTED","PROVED"])
+            self.assertIn("== 32",domain[-1]["predicate"])
+            self.assertEqual(domain[0]["sample_value"],"32")
+            trial, = report["trials"]
+            self.assertEqual(trial["proof_method"],"rhs-congruence")
+            self.assertEqual(trial["equivalence"][-1]["status"],"PROVED")
+
+    @unittest.skipUnless(sys.platform=="linux","requires Linux worker")
+    def test_candidate_deadline(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/"stats.json"
+            self.invoke("--optimise","--top","leak","--target-instance","leak.u",
+                        "--candidate-ms","1","--stats-file",path,HERE/"repair.sv",code=11)
+            report = json.loads(path.read_text())
+            self.assertEqual(report["status"],"inconclusive")
+            self.assertEqual(report["accepted"],0)
+            self.assertEqual(len(report["trials"]),2)
+            self.assertTrue(any(t["outcome"]=="candidate_timeout" for t in report["trials"]))
+            for trial in report["trials"]:
+                self.assertGreater(trial["verification_seconds"],0)
+                self.assertFalse(trial["accepted"])
 
     def test_driver(self):
         self.assertIn("Verified RTL Optimisation", self.invoke("--help"))
@@ -347,7 +486,7 @@ class Inspection(unittest.TestCase):
 
     def test_guided_arithmetic(self):
         args = ("--optimise", "--top", "bounded", DATAPATH, "--width", "8")
-        self.invoke(*args, success=False)
+        self.assertIn("Target instance: bounded\n", self.invoke(*args))
         self.invoke(*args, "--target-instance", "bounded.dut", "--narrow",
                     success=False)
         log = self.invoke(*args, "--target-instance", "bounded.dut")
@@ -434,7 +573,17 @@ class Inspection(unittest.TestCase):
         site, = report["operand_sites"]
         self.assertEqual((site["left"], site["right"], site["intermediate"]), (3, 16, 16))
         trial, = report["trials"]
-        self.assertGreater(trial["equivalence"][-1]["depth"], 1)
+        self.assertEqual(trial["proof_method"], "rhs-congruence")
+        self.assertEqual(trial["equivalence"][-1]["depth"], 0)
+        self.assertGreater(trial["context"][-1]["depth"], 1)
+        baseline = self.operand_width_report(
+            "sequential_operands", "--narrow", "--target",
+            "Verilog::$root.sequential_operands.y", "--width", "3",
+            "--no-compositional", "--candidate-ms", "0")
+        whole, = baseline["trials"]
+        self.assertEqual(whole["proof_method"], "product")
+        self.assertGreater(whole["equivalence"][-1]["depth"], 1)
+        self.assertEqual(whole["outcome"], trial["outcome"])
 
     def test_operand_width_static_indices(self):
         report = self.operand_width_report("genvar_indices", "--narrow")

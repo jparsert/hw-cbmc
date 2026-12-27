@@ -207,6 +207,8 @@ std::vector<proposalt> property_optimizert::discover(
   for(const auto &state : design.system.state_variables())
     if(const auto *update = design.update(state))
       visit(state, *update);
+  discover_demand(design, local, proposals);
+  discover_products(design, local, checker, branches, checks, proposals);
   if(limit)
     discover_branches(design, local, checker, limit, observe, sequential, cegis, branches, checks, proposals);
   std::stable_sort(
@@ -252,6 +254,7 @@ optimization_resultt optimize_properties(
     throw ebmc_errort() << "Inconsistent interface facts";
   std::vector<trialt> filtered;
   branch_statst branches;
+  branches.domain_limit = options.domain_limit;
   const property_optimizert optimizer(
     checker, component, facts, checks, filtered, branches, options.branch_limit,
     options.observability, options.sequential, options.cegis);

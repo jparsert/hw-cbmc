@@ -65,8 +65,8 @@ f=hw-cbmc/regression/vro/datapath.sv
   cannot authorize an edit.
 - The loaded top is the integration context. Include the parent and its
   dependencies. Use --target with the exact ID of a state or wire to limit
-  discovery while retaining that context. Choose either this exact signal
-  or an instance subtree.
+  discovery while retaining that context. In guided mode these selectors may be combined
+  if the definition is in the selected subtree.
 - --narrow tries signed and unsigned addition, subtraction and multiplication
   through expression trees and conditional branches. It can also reduce
   storage for constant-initialised registers. Other registers keep their
@@ -700,3 +700,150 @@ The first learns a shift for the active multiply. The second removes a
 multiply whose registered result is masked on invalid cycles. Both still
 require an improved FastPPA score. The negative controls are `unrestricted`
 and `leak` in the same file.
+
+### Finite multiplier domains
+
+In contextual optimisation VRO visits equal-width unsigned binary products
+in wire definitions and updates, widest first. `--domain-limit N` permits N
+distinct nonliteral operand searches per job (default 8, zero disables).
+The per-parent database caches successes and failed searches by typed
+operand expression. A domain starts with zero and grows by at most four
+distinct nonzero values from reachable counterexamples. A final unbounded
+membership proof is mandatory. The domain can overapproximate reachability.
+Missing samples, budget exhaustion and inconclusive proofs never justify a
+rewrite. See finite-domain records in discovery for individual obligations.
+
+For coefficients with at most three set bits, finite-product builds
+fixed-width shift-add expressions and selects among them using the original
+coefficient. The default result is zero. The full changed RHS, cumulative
+output equivalence and FastPPA checks still apply. The domain search is
+independent of the mux search. This implementation uses unconditional
+parent invariants and does not infer a separate domain per activation guard.
+
+Use `--target` together with `--target-instance` in guided mode to isolate a
+definition inside the instance. For example, from the project root run
+
+```sh
+hw-cbmc/src/vro/vro --optimise --top cf_fir_3_8_8 \
+  --target-instance cf_fir_3_8_8.s1.s3.s12 \
+  --target 'Verilog::$root.cf_fir_3_8_8.s1.s3.s12.n1' \
+  --domain-limit 2 --depth 1 --stats-file /tmp/fir.json \
+  benchmarks/upstream/vtr-verilog-to-routing/odin_ii/regression_test/benchmark/verilog/full/cf_fir_3_8_8.v
+```
+
+For sequential-branch, `--payload-depth K` caps the isolated product
+induction depth at K (default 2), including the starting depth. The
+cumulative proof retains the ordinary induction settings. This limits
+depth only. A single solver call can still consume the job timeout.
+Refuted trials record the returned failing frame and a differing signal
+where evaluable. Output differences take priority. A state difference
+alone refutes the auxiliary relation and leaves output equivalence open.
+Partial traces can yield unresolved diagnostics.
+
+## Inventory and target selection
+
+Run these commands from the hw-cbmc directory.
+
+```sh
+v=src/vro/vro
+f=regression/vro/repair.sv
+"$v" --roots "$f"
+"$v" --opportunities --json --top twice "$f"
+"$v" --optimise --top small_set --objective power "$f"
+"$v" --optimise --top small_set --target-instance small_set.u --objective power "$f"
+"$v" --optimise --top small_set --target small_set.u.y --objective power "$f"
+```
+
+The first command asks the native parser for top modules. The second walks
+elaborated whole-wire definitions and register updates. Both produce JSON
+without running the verifier. Guided optimisation defaults to the whole
+top, including a flat design. A subtree scope also selects the interface
+for input fact discovery. Use the full target ID from the inventory or an
+unambiguous display name to select a definition. All eligible operations
+within that definition may be considered. An operand path identifies an
+occurrence for analysis only.
+
+Each row records the enclosing instance paths, innermost module, operand
+types, literal constants, direct symbol dependencies, state references,
+and syntactic branch guards. Fanout counts distinct consuming definitions
+of the target, including self updates. Guards need not be reachable.
+Zero width denotes an unknown or empty width. Register rows describe storage
+and their RHS dependencies. Other rows describe computation. Split drivers
+outside the whole-symbol equation index may be absent.
+
+Method tags are structural hints. Proof, activation, support and cost tests
+still determine applicability. FastPPA costs use isolated 45 nm operators.
+Dynamic power is an energy proxy at 1 GHz and 10% activity. It excludes
+leakage and clock distribution. Delay is local. Sharing, constants and
+technology mapping can change all these estimates. Do not sum rows to
+estimate chip cost.
+
+### Result precision and finite shifts
+
+Guided optimisation now propagates a low-bit prefix requirement backwards
+from outputs and register inputs. It combines fanout by taking the maximum
+required width. Constant slices translate the prefix by their offset.
+Addition, subtraction, multiplication and bitwise operations propagate
+the prefix to operands. Unsupported uses request full operands. This is
+a conservative search for removable upper bits, without conditional masks
+or state resizing. For instance, observing only bit 7 requires keeping
+bits 0 through 7 in this analysis.
+
+The result-precision method projects arithmetic on combinational wires
+to the demanded width and extends the result to preserve its interface.
+The prefix estimate only generates proposals. VRO checks agreement at all
+affected output and next-state boundaries, checks cumulative equivalence
+and requires an improved cost. The original upper bits may differ.
+
+The finite-shift method enumerates unsigned shift distances under the
+original parent. A complete membership proof enables a mux of constant
+slices with zero or sign fill, including distances at least the word width.
+Repeated copies in one definition are replaced together. The same zero
+seed and four additional values as finite-product apply. The two searches
+each have their own --domain-limit budget (default eight per kind).
+Zero disables both. Inspect shift_sites, shift_domains and shift_complete
+in statistics. A complete domain need not yield an accepted replacement.
+
+The opportunity inventory distinguishes constants after local simplification,
+constant operands, fixed and variable shifts, and data, index and shift-distance
+roles. Widths before explicit widening casts are syntactic hints. Expression
+IDs identify typed structures within one elaboration. Simplified IDs identify
+structures after EBMC simplification. Neither predicts the number of mapped
+cells. demanded_low_bits applies to the enclosing definition, not an individual
+nested operand. Method tags describe potential candidates only.
+
+### Local equivalence and trial deadlines
+
+For a refuted finite-domain membership query, VRO first tries to evaluate
+the typed operand in the returned trace. If that fails to produce a new
+value, it unwinds the original model through the failing frame, asserts
+the negated membership predicate there and reads the operand bits from
+one satisfying model. This may select a different reachable witness.
+The discovery record includes sample_source (trace, solver or unavailable)
+and sample_value. A sample only guides search. An unbounded proof remains
+mandatory for domain completion.
+
+After proving the candidate's condition in the unmodified parent, VRO can
+use RHS congruence for a type-preserving replacement. If the condition is
+already exact definition equality, the context proof suffices. For operand
+narrowing VRO checks the implication from proved bounds to replacement
+equality with free inputs. For identical typed arithmetic operators, equal
+operands suffice. Only UNSAT of the negated implication establishes this
+step. Depth zero in an rhs-congruence equivalence record denotes a local
+deduction, not bounded evidence.
+
+This composes because each modified equation has the same value in the
+original reachable valuation. Initialisation is unchanged. Totality and
+acyclicity of the changed model are revalidated, giving a unique valuation
+for each shared input, choice and state. Thus all outputs and updates agree
+simultaneously. The full product is used for storage resizes, observational
+edits, inconclusive local checks and any composition with a previously
+accepted product-only edit. Pass --no-compositional for a product baseline.
+
+Linux defaults to --candidate-ms 30000. Each trial gets a separate wall
+budget for context and equivalence verification combined. A copy-on-write
+worker runs the native checks. An interrupted worker cannot commit an edit.
+candidate_timeout discards its partial proof and VRO continues. Discovery,
+candidate composition before verification, scoring and export remain subject
+to the enclosing job limit. Set --candidate-ms 0 for in-process checks
+without a per-trial deadline (the default on other platforms).

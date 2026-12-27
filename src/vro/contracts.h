@@ -27,6 +27,7 @@ struct obligationt
   std::optional<std::size_t> activation_frame = {};
   std::optional<std::size_t> failing_frame = {};
   std::vector<attemptt> attempts = {};
+  std::string sample_source = {}, sample_value = {};
 };
 
 json_objectt obligation_json(const obligationt &);
@@ -66,6 +67,8 @@ public:
   {
     return check(clause, trace);
   }
+  std::optional<exprt> sample_outside(
+    const exprt &operand, const exprt &claim, std::size_t frame) const;
   bool sufficient(const contractt &, const exprt &) const;
   contractt minimize(contractt, const exprt &) const;
 

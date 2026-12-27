@@ -1,6 +1,6 @@
-SRC = export.cpp main.cpp vro_parse_options.cpp design.cpp hierarchy.cpp interface.cpp contracts.cpp discovery.cpp inspect.cpp variant.cpp \
-      transformation.cpp structural.cpp cost.cpp result.cpp optimization.cpp narrowing.cpp range_search.cpp operand_narrowing.cpp operand_specialization.cpp property_optimization.cpp branch_elimination.cpp observability.cpp \
-      verification/context.cpp verification/product.cpp verification/equivalence.cpp
+SRC = export.cpp main.cpp vro_parse_options.cpp design.cpp hierarchy.cpp interface.cpp contracts.cpp discovery.cpp inspect.cpp opportunities.cpp variant.cpp \
+      transformation.cpp structural.cpp cost.cpp result.cpp optimization.cpp narrowing.cpp range_search.cpp operand_narrowing.cpp operand_specialization.cpp property_optimization.cpp bit_demand.cpp finite_product.cpp branch_elimination.cpp observability.cpp \
+      verification/candidate.cpp verification/context.cpp verification/product.cpp verification/equivalence.cpp
 
 OBJ += ../ebmc/rtl_export$(OBJEXT) ../fastppa/estimate$(OBJEXT) ../fastppa/technology_db$(OBJEXT) \
        $(addprefix ../ebmc/,$(addsuffix $(OBJEXT),bmc joint_induction \

@@ -15,9 +15,9 @@ class vro_parse_optionst : public parse_options_baset
 public:
   vro_parse_optionst(int argc, const char **argv)
     : parse_options_baset(
-        "(export-dir):(export-clock):(audit):(discover)(goal):(result-file):(stats-file):(branch-limit):(no-observability)(no-sequential)(no-cegis)"
+        "(export-dir):(export-clock):(audit):(discover)(goal):(result-file):(stats-file):(candidate-ms):(no-compositional)(domain-limit):(payload-depth):(branch-limit):(no-observability)(no-sequential)(no-cegis)"
         "(arithmetic):(range-search):(estimate)(process):(narrow)(optimise)(objective):(width):(validate):"
-        "(check)(replace):(assume):(catalogue)(instances)(target-instance):("
+        "(check)(replace):(assume):(roots)(opportunities)(catalogue)(instances)(target-instance):("
         "depth):(max-"
         "depth):(trace)"
         "(version)(verbosity):(inspect)(target):(json)(show-trans)"

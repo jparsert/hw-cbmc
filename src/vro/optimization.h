@@ -78,7 +78,9 @@ struct trialt
   proposalt edit;
   std::vector<attemptt> context, equivalence;
   std::optional<costt> estimate;
-  std::string outcome;
+  std::string outcome, difference, signal, proof_method;
+  double verification_seconds = 0;
+  std::optional<std::size_t> frame;
   double cost_seconds = 0;
   bool accepted = false;
 };
@@ -114,8 +116,16 @@ struct branch_queryt
 struct branch_statst
 {
   std::size_t sites = 0, skipped = 0, proposed = 0;
+  std::size_t shift_sites = 0, shift_domains = 0, shift_complete = 0;
+  std::size_t multipliers = 0, domains = 0, complete = 0, reused = 0;
+  unsigned domain_limit = 8;
   std::vector<branch_queryt> queries;
 };
+
+void discover_demand(const designt &, const target_filtert &, std::vector<proposalt> &);
+void discover_products(
+  const designt &, const target_filtert &, const contract_checkert &,
+  branch_statst &, std::vector<obligationt> &, std::vector<proposalt> &);
 
 void discover_branches(
   const designt &,
@@ -161,7 +171,13 @@ struct optimization_optionst
   inductiont induction;
   irep_idt instance;
   bool trace = false;
-  unsigned branch_limit = 32;
+#ifdef __linux__
+  unsigned candidate_ms = 30000;
+#else
+  unsigned candidate_ms = 0;
+#endif
+  bool compositional = true;
+  unsigned branch_limit = 32, domain_limit = 8, payload_depth = 2;
   bool observability = true, sequential = true, cegis = true;
   std::string range_search = "baseline";
   std::string arithmetic = "results";

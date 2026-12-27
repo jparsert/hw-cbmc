@@ -13,6 +13,7 @@ Module: Typed VRO inspection results
 
 namespace vro
 {
+void opportunities(const designt &, std::ostream &);
 struct signal_infot
 {
   symbol_exprt symbol;

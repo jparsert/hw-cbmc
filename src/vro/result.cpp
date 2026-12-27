@@ -101,6 +101,11 @@ void write_result(
     for(const auto &check : *result.discovery)
     {
       auto row = obligation_json(check);
+      if(!check.sample_source.empty())
+      {
+        row["sample_source"] = json_stringt(check.sample_source);
+        row["sample_value"] = json_stringt(check.sample_value);
+      }
       row["attempts"] = attempts(check.attempts);
       discovery.push_back(std::move(row));
     }
@@ -108,6 +113,17 @@ void write_result(
   }
   const namespacet ns(result.model.symbol_table);
   json_objectt stats, outcomes;
+  report["candidate_ms"] = number(options.candidate_ms);
+  report["compositional"] = jsont::json_boolean(options.compositional);
+  report["domain_limit"] = number(options.domain_limit);
+  report["payload_depth"] = number(options.payload_depth);
+  stats["shift_sites"] = number(result.branches.shift_sites);
+  stats["shift_domains"] = number(result.branches.shift_domains);
+  stats["shift_complete"] = number(result.branches.shift_complete);
+  stats["product_sites"] = number(result.branches.multipliers);
+  stats["product_domains"] = number(result.branches.domains);
+  stats["product_complete"] = number(result.branches.complete);
+  stats["product_reused"] = number(result.branches.reused);
   report["branch_limit"] = number(options.branch_limit);
   json_arrayt branch_rows;
   std::map<std::string, std::size_t> verdicts;
@@ -329,6 +345,14 @@ void write_result(
   {
     ++counts[trial.outcome];
     json_objectt row;
+    if(trial.frame)
+    {
+      row["difference"] = json_stringt(trial.difference);
+      row["signal"] = json_stringt(trial.signal);
+      row["frame"] = number(*trial.frame);
+    }
+    row["proof_method"] = json_stringt(trial.proof_method);
+    row["verification_seconds"] = json_numbert(std::to_string(trial.verification_seconds));
     row["outcome"] = json_stringt(trial.outcome);
     row["operation"] = json_stringt(trial.edit.expected.id());
     std::set<irep_idt> operators;
@@ -381,7 +405,8 @@ void write_result(
       row["condition"] = json_stringt("Product outputs and remaining paired state agree");
     if(trial.edit.branch_query)
       row[trial.edit.method == "cegis-arm" ? "cegis_query" : "branch_query"] = number(*trial.edit.branch_query);
-    if(trial.edit.branch_query)
+    if(trial.edit.branch_query || trial.edit.method == "finite-product" ||
+       trial.edit.method == "finite-shift" || trial.edit.method == "result-precision")
       row["replacement"] = json_stringt(expr2verilog(trial.edit.replacement, ns));
     row["method"] = json_stringt(trial.edit.method);
     row["target"] = json_stringt(trial.edit.target);

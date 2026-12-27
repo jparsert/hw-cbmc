@@ -14,6 +14,7 @@ Module: Verified RTL Optimisation command line
 #include <ebmc/ebmc_version.h>
 #include <langapi/mode.h>
 #include <verilog/verilog_ebmc_language.h>
+#include <verilog/top_level_modules.h>
 #include <verilog/verilog_language.h>
 
 #include "cost.h"
@@ -159,7 +160,8 @@ int vro_parse_optionst::doit()
   }
   unsigned views = 0;
   for(auto name :
-      {"catalogue",
+      {"roots", "opportunities",
+       "catalogue",
        "instances",
        "show-rtl",
        "show-trans",
@@ -175,6 +177,8 @@ int vro_parse_optionst::doit()
   const bool proof = checking || validating || optimizing || contracts;
   const bool inspect = cmdline.isset("inspect") || cmdline.isset("json");
   if(
+    ((!optimizing && (cmdline.isset("candidate-ms") || cmdline.isset("no-compositional"))) ||
+      cmdline.get_values("candidate-ms").size()>1) ||
     (cmdline.isset("export-dir") &&
      (!optimizing || cmdline.get_values("export-dir").size() != 1 ||
       cmdline.get_value("export-dir").empty())) ||
@@ -186,6 +190,8 @@ int vro_parse_optionst::doit()
      (!optimizing || cmdline.get_values("range-search").size() != 1)) ||
     ((cmdline.isset("no-observability") || cmdline.isset("no-sequential") ||
       cmdline.isset("no-cegis")) && !guided) ||
+    ((!guided && (cmdline.isset("domain-limit") || cmdline.isset("payload-depth"))) ||
+     cmdline.get_values("domain-limit").size()>1 || cmdline.get_values("payload-depth").size()>1) ||
     (cmdline.isset("branch-limit") &&
      (!guided || cmdline.get_values("branch-limit").size() != 1)) ||
     (cmdline.isset("stats-file") &&
@@ -195,8 +201,7 @@ int vro_parse_optionst::doit()
     (cmdline.isset("result-file") &&
      (!optimizing || cmdline.get_values("result-file").size() != 1 ||
       cmdline.get_value("result-file").empty())) ||
-    (guided &&
-     (!cmdline.isset("target-instance") || cmdline.isset("narrow"))) ||
+    (guided && cmdline.isset("narrow")) ||
     checking + validating + optimizing + contracts > 1 ||
     (contracts && (!cmdline.isset("target-instance") || estimating ||
                    cmdline.isset("trace"))) ||
@@ -207,7 +212,7 @@ int vro_parse_optionst::doit()
      (!contracts || cmdline.get_value("goal").empty() ||
       cmdline.get_values("goal").size() != 1)) ||
     (cmdline.isset("target-instance") &&
-     ((!optimizing && !contracts) || (optimizing && cmdline.isset("target")) ||
+     ((!optimizing && !contracts) || (optimizing && !guided && cmdline.isset("target")) ||
       cmdline.get_value("target-instance").empty())) ||
     cmdline.get_values("target-instance").size() > 1 ||
     cmdline.get_values("max-depth").size() > 1 ||
@@ -229,7 +234,7 @@ int vro_parse_optionst::doit()
     cmdline.get_values("replace").size() > 1 ||
     cmdline.get_values("assume").size() > 1 || cmdline.args.empty() ||
     views > 1 ||
-    (views && (cmdline.isset("inspect") || cmdline.isset("json") ||
+    (views && (cmdline.isset("inspect") || (cmdline.isset("json") && !cmdline.isset("opportunities")) ||
                (!optimizing && cmdline.isset("target")))) ||
     (cmdline.isset("target") && cmdline.get_value("target").empty()) ||
     cmdline.get_values("target").size() > 1 || config.set(cmdline))
@@ -250,7 +255,7 @@ int vro_parse_optionst::doit()
   }
   // Keep status messages out of machine-readable stdout.
   ui.set_verbosity(
-    (contracts || cmdline.isset("json") || cmdline.isset("catalogue") ||
+    (contracts || cmdline.isset("opportunities") || cmdline.isset("roots") || cmdline.isset("json") || cmdline.isset("catalogue") ||
      cmdline.isset("instances")) &&
         verbosity > messaget::M_WARNING
       ? messaget::M_WARNING
@@ -259,9 +264,22 @@ int vro_parse_optionst::doit()
   try
   {
     verilog_ebmc_languaget frontend(cmdline, ui);
+    if(cmdline.isset("roots"))
+    {
+      json_arrayt roots;
+      for(const auto &root : top_level_modules(frontend.parse(), cmdline))
+        roots.push_back(json_stringt(id2string(root)));
+      std::cout << roots << std::endl;
+      return 0;
+    }
     const auto system = frontend.transition_system();
     if(!system)
       return views && !cmdline.isset("show-trans") ? 0 : 1;
+    if(cmdline.isset("opportunities"))
+    {
+      vro::opportunities(vro::designt(*system), std::cout);
+      return 0;
+    }
     if(cmdline.isset("catalogue"))
     {
       std::cout << vro::catalogue(*system) << std::endl;
@@ -346,6 +364,19 @@ int vro_parse_optionst::doit()
         options.sequential = guided && !cmdline.isset("no-sequential");
         options.cegis = guided && !cmdline.isset("no-cegis");
         options.observability = guided && !cmdline.isset("no-observability");
+        auto budget = [&](const char *name, unsigned &value, bool positive) {
+          if(!cmdline.isset(name))
+            return;
+          const auto raw = cmdline.get_value(name);
+          const auto n = string2optional<unsigned>(raw);
+          if(!n || raw.empty() || raw.front() == '-' || (positive && !*n))
+            throw ebmc_errort() << "Invalid budget --" << name;
+          value = *n;
+        };
+        budget("candidate-ms",options.candidate_ms,false);
+        options.compositional = !cmdline.isset("no-compositional");
+        budget("domain-limit", options.domain_limit, false);
+        budget("payload-depth", options.payload_depth, true);
         if(cmdline.isset("branch-limit"))
         {
           const auto limit =
@@ -358,6 +389,29 @@ int vro_parse_optionst::doit()
         options.trace = cmdline.isset("trace");
         options.induction = induction;
         options.instance = cmdline.get_value("target-instance");
+        if(guided && options.instance.empty())
+        {
+          for(const auto &node : vro::hierarchy(*system))
+            if(node.parent.empty())
+            {
+              if(!options.instance.empty())
+                throw ebmc_errort() << "Multiple roots, specify --target-instance";
+              options.instance = node.path;
+            }
+        }
+        if(guided && !options.target.empty() && !system->symbol_table.lookup(options.target))
+        {
+          irep_idt match;
+          for(const auto &entry : system->symbol_table.symbols)
+            if(entry.second.display_name() == options.target)
+            {
+              if(!match.empty())
+                throw ebmc_errort() << "Ambiguous target, use exact ID: " << options.target;
+              match = entry.first;
+            }
+          if(!match.empty())
+            options.target = match;
+        }
         if(cmdline.isset("objective"))
         {
           const auto &objective = cmdline.get_value("objective");
@@ -450,12 +504,16 @@ void vro_parse_optionst::help()
        "  --arithmetic MODE        results (default), operands or both\n"
        "  --range-search MODE      baseline (default), direct, adaptive or cached\n"
        "  --optimise               use proved input facts to simplify control\n"
-       "                           and narrow arithmetic in --target-instance\n"
+       "                           and narrow arithmetic (default scope: whole top)\n"
        "  --narrow                 verify and rank arithmetic width "
        "reductions\n"
        "  --no-sequential          disable relational register search\n"
        "  --no-cegis               disable arithmetic replacement synthesis\n"
        "  --no-observability       disable observable mux fallback\n"
+       "  --candidate-ms N         verification wall budget per edit (30000, 0 unlimited)\n"
+       "  --no-compositional       always use the full equivalence product\n"
+       "  --domain-limit N         operand searches per kind (products, shifts, default 8)\n"
+       "  --payload-depth K        isolated register proof cap (default 2)\n"
        "  --branch-limit N         mux predicate budget (default 32, 0 disables)\n"
        "  --stats-file FILE        save JSON proof and cost log before export\n"
        "  --result-file FILE       write optimisation results as JSON\n"
@@ -477,6 +535,8 @@ void vro_parse_optionst::help()
        "conjunction)\n"
        "  --goal E                 derive sufficient clauses for an input "
        "property\n"
+       "  --roots                  list candidate tops from parsed inputs as JSON\n"
+       "  --opportunities          JSON operation inventory without proof\n"
        "  --instances              list elaborated instances as JSON\n"
        "  --target-instance PATH   optimise only this subtree under --top\n"
        "  --max-depth K            double inconclusive depths up to K "
