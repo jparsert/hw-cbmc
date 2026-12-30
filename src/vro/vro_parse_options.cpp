@@ -177,6 +177,8 @@ int vro_parse_optionst::doit()
   const bool proof = checking || validating || optimizing || contracts;
   const bool inspect = cmdline.isset("inspect") || cmdline.isset("json");
   if(
+    (cmdline.isset("share") && (!guided || cmdline.isset("target") ||
+      cmdline.isset("width") || cmdline.isset("no-cegis"))) ||
     ((!optimizing && (cmdline.isset("candidate-ms") || cmdline.isset("no-compositional"))) ||
       cmdline.get_values("candidate-ms").size()>1) ||
     (cmdline.isset("export-dir") &&
@@ -374,6 +376,7 @@ int vro_parse_optionst::doit()
           value = *n;
         };
         budget("candidate-ms",options.candidate_ms,false);
+        options.share = cmdline.isset("share");
         options.compositional = !cmdline.isset("no-compositional");
         budget("domain-limit", options.domain_limit, false);
         budget("payload-depth", options.payload_depth, true);
@@ -511,10 +514,11 @@ void vro_parse_optionst::help()
        "  --no-cegis               disable arithmetic replacement synthesis\n"
        "  --no-observability       disable observable mux fallback\n"
        "  --candidate-ms N         verification wall budget per edit (30000, 0 unlimited)\n"
+       "  --share                  search guarded arithmetic pairs with --optimise\n"
        "  --no-compositional       always use the full equivalence product\n"
        "  --domain-limit N         operand searches per kind (products, shifts, default 8)\n"
        "  --payload-depth K        isolated register proof cap (default 2)\n"
-       "  --branch-limit N         mux predicate budget (default 32, 0 disables)\n"
+       "  --branch-limit N         mux or sharing proof budget (default 32, 0 disables)\n"
        "  --stats-file FILE        save JSON proof and cost log before export\n"
        "  --result-file FILE       write optimisation results as JSON\n"
        "  --objective NAME         performance (default) or power (1 GHz, 10% "

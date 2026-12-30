@@ -29,6 +29,13 @@ struct operand_sitet
   bool literal_only = false;
 };
 
+struct sharingt
+{
+  irep_idt other, wire;
+  exprt expected, replacement, unit, controller;
+  std::string architecture;
+};
+
 struct proposalt
 {
   irep_idt method;
@@ -40,6 +47,7 @@ struct proposalt
   std::vector<std::string> support = {};
   std::optional<std::size_t> operand_site = {};
   std::optional<std::size_t> branch_query = {};
+  std::optional<sharingt> sharing = {};
 };
 
 using target_filtert = std::function<bool(const irep_idt &)>;
@@ -115,12 +123,18 @@ struct branch_queryt
 
 struct branch_statst
 {
+  bool share = false;
+  std::size_t pairs = 0, guesses = 0, samples = 0, pruned = 0, impossible = 0;
   std::size_t sites = 0, skipped = 0, proposed = 0;
   std::size_t shift_sites = 0, shift_domains = 0, shift_complete = 0;
   std::size_t multipliers = 0, domains = 0, complete = 0, reused = 0;
   unsigned domain_limit = 8;
   std::vector<branch_queryt> queries;
 };
+
+std::vector<proposalt> discover_sharing(
+  const designt &, const target_filtert &, const contract_checkert &,
+  std::vector<obligationt> &, branch_statst &, unsigned);
 
 void discover_demand(const designt &, const target_filtert &, std::vector<proposalt> &);
 void discover_products(
@@ -176,6 +190,7 @@ struct optimization_optionst
 #else
   unsigned candidate_ms = 0;
 #endif
+  bool share = false;
   bool compositional = true;
   unsigned branch_limit = 32, domain_limit = 8, payload_depth = 2;
   bool observability = true, sequential = true, cegis = true;

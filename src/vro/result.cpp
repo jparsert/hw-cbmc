@@ -117,6 +117,12 @@ void write_result(
   report["compositional"] = jsont::json_boolean(options.compositional);
   report["domain_limit"] = number(options.domain_limit);
   report["payload_depth"] = number(options.payload_depth);
+  report["share"] = jsont::json_boolean(options.share);
+  stats["sharing_pairs"] = number(result.branches.pairs);
+  stats["sharing_guesses"] = number(result.branches.guesses);
+  stats["sharing_samples"] = number(result.branches.samples);
+  stats["sharing_pruned"] = number(result.branches.pruned);
+  stats["sharing_impossible"] = number(result.branches.impossible);
   stats["shift_sites"] = number(result.branches.shift_sites);
   stats["shift_domains"] = number(result.branches.shift_domains);
   stats["shift_complete"] = number(result.branches.shift_complete);
@@ -405,9 +411,18 @@ void write_result(
       row["condition"] = json_stringt("Product outputs and remaining paired state agree");
     if(trial.edit.branch_query)
       row[trial.edit.method == "cegis-arm" ? "cegis_query" : "branch_query"] = number(*trial.edit.branch_query);
-    if(trial.edit.branch_query || trial.edit.method == "finite-product" ||
+    if(trial.edit.sharing || trial.edit.branch_query || trial.edit.method == "finite-product" ||
        trial.edit.method == "finite-shift" || trial.edit.method == "result-precision")
       row["replacement"] = json_stringt(expr2verilog(trial.edit.replacement, ns));
+    if(trial.edit.sharing)
+    {
+      const auto &s = *trial.edit.sharing;
+      row["other_target"] = json_stringt(s.other);
+      row["architecture"] = json_stringt(s.architecture);
+      row["controller"] = json_stringt(expr2verilog(s.controller, ns));
+      row["shared_unit"] = json_stringt(expr2verilog(s.unit, ns));
+      row["second_replacement"] = json_stringt(expr2verilog(s.replacement, ns));
+    }
     row["method"] = json_stringt(trial.edit.method);
     row["target"] = json_stringt(trial.edit.target);
     row["old_width"] = number(trial.edit.old_width);

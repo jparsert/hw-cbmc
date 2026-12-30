@@ -847,3 +847,48 @@ candidate_timeout discards its partial proof and VRO continues. Discovery,
 candidate composition before verification, scoring and export remain subject
 to the enclosing job limit. Set --candidate-ms 0 for in-process checks
 without a per-trial deadline (the default on other platforms).
+
+### Counterexample-guided arithmetic sharing
+
+From the hw-cbmc directory, run the overlapping-products regression with
+
+```sh
+src/vro/vro --optimise --share --top overlap --target-instance overlap.u \
+  --objective power --stats-file sharing.json --export-dir sharing-rtl \
+  regression/vro/sharing.sv
+```
+
+The opt-in search replaces ordinary discovery for this invocation. It pairs
+independent combinational assignments whose conditional arms directly contain
+matching unsigned binary adds, subtracts or multiplies. Either arm may be
+active. The other arm remains unchanged. Named intermediate arithmetic wires,
+nested arithmetic sites and registered assignments are outside this first search.
+
+A controller selects the operands of one shared operator. Both arms may use
+the result directly, or one arm may reconstruct its value by doubling the
+other result modulo the word width. For example, when computing the first
+product, the second output must be inactive or its product must equal the
+value routed to it. VRO proves these conditions in the original enclosing
+design without adding environment assumptions.
+
+VRO tries constants, guards, Boolean guard operands, their negations and
+pairwise conjunctions and disjunctions. On a refutation it re-solves the
+reachable prefix and evaluates both modes of all three architectures and
+every controller in one model. A sample can exclude an entire architecture
+when neither mode works. An inconclusive proof cannot exclude a controller
+by counterexample or authorize a change.
+
+The search considers up to eight pairs, widest first. The global
+`--branch-limit` bounds controller proof attempts (default 32). Search stops
+at the first proved controller per architecture and skips doubling after a
+direct proof. Both replacements and the shared wire form one edit. VRO checks
+the full product for equivalence and requires strict objective improvement.
+At most one pair is accepted. A power improvement may increase delay.
+
+In the outer repository use `scripts/run_vro.py --optimise --share` or
+`scripts/campaign.py --share` with the usual run arguments. The campaign
+selects optimise mode. The statistics include `sharing_pairs`,
+`sharing_guesses`, `sharing_samples`, `sharing_pruned` (controllers skipped)
+and `sharing_impossible` (architectures excluded by an empty mode set).
+Trial records include both targets and replacements, the architecture,
+controller and shared expression.

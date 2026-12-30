@@ -48,6 +48,20 @@ compose(const transition_systemt &original, const std::vector<proposalt> &edits)
   {
     if(definition(variant, edit.target) != edit.expected)
       throw ebmc_errort() << "Stale proposal for " << edit.target;
+    if(edit.sharing)
+    {
+      const auto &s = *edit.sharing;
+      symbolt wire(s.wire, s.unit.type(), original.symbol_table.lookup_ref(edit.target).mode);
+      wire.base_name = wire.pretty_name = wire.name;
+      wire.module = original.main_symbol->name;
+      auto sym = wire.symbol_expr();
+      if(variant.symbol_table.add(wire))
+        throw ebmc_errort() << "Shared wire collision " << s.wire;
+      auto relation = variant.trans_expr;
+      relation.invar() = and_exprt(relation.invar(), equal_exprt(sym, s.unit));
+      set_relation(variant, std::move(relation));
+      variant = apply_replacement(variant, {s.other, {}, s.expected, s.replacement});
+    }
     if(edit.resize)
       resize_definition(variant, edit.target, edit.replacement);
     else
@@ -88,7 +102,7 @@ static bool local_equality(
   message_handlert &ui)
 {
   if(
-    edit.resize || edit.method == "sequential-branch" ||
+    edit.sharing || edit.resize || edit.method == "sequential-branch" ||
     edit.expected.type() != edit.replacement.type())
     return false;
   const equal_exprt equal(edit.expected, edit.replacement);
@@ -194,6 +208,11 @@ optimization_resultt optimize(
   bool all_local = true;
   for(const auto &edit : proposals)
   {
+    if(edit.sharing && !accepted.empty())
+    {
+      result.filtered.emplace_back(edit).outcome = "sharing_limit";
+      continue;
+    }
     if(!selected(edit.target) || changed.count(edit.target))
     {
       result.filtered.emplace_back(edit).outcome =

@@ -35,6 +35,41 @@ class Inspection(unittest.TestCase):
             self.assertGreater(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def test_sharing(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            def run(top, objective="power", *extra):
+                path = folder / "stats.json"
+                self.invoke("--optimise", "--share", "--top", top,
+                            "--target-instance", top+".u", "--objective", objective,
+                            "--stats-file", path, HERE/"sharing.sv", *extra)
+                return json.loads(path.read_text())
+
+            for top, arch in (("exclusive", "direct"), ("overlap", "double-second")):
+                report = run(top, "power", "--export-dir", folder/top)
+                self.assertEqual(report["accepted"], 1)
+                trial, = report["trials"]
+                self.assertEqual(trial["architecture"], arch)
+                self.assertEqual(trial["proof_method"], "product")
+                for stage in ("context", "equivalence"):
+                    self.assertEqual(trial[stage][-1]["status"], "PROVED")
+                self.assertNotEqual(trial["target"], trial["other_target"])
+                self.assertEqual(trial["shared_unit"].count("*"), 1)
+                for key in ("replacement", "second_replacement"):
+                    self.assertIn("vro::shared", trial[key])
+                self.assertTrue((folder/top/"optimized.v").is_file())
+                self.assertGreater(report["statistics"]["sharing_samples"], 0)
+
+            self.assertEqual(run("dependency_check")["statistics"]["sharing_pairs"], 0)
+            unsafe = run("unrestricted")
+            self.assertEqual(unsafe["statistics"]["sharing_impossible"], 3)
+            self.assertEqual(unsafe["trials"], [])
+            self.assertEqual(run("exclusive", "performance")["accepted"], 0)
+            limited = run("exclusive", "power", "--branch-limit", "1")
+            self.assertEqual(limited["statistics"]["sharing_guesses"], 1)
+            self.assertEqual(limited["accepted"], 0)
+            self.invoke("--share", HERE/"sharing.sv", success=False)
+
     def test_branch_queries(self):
         with tempfile.TemporaryDirectory() as directory:
             log = Path(directory) / "stats.json"

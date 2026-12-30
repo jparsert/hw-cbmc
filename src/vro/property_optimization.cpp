@@ -134,6 +134,8 @@ std::vector<proposalt> property_optimizert::discover(
   std::vector<proposalt> proposals;
   const target_filtert local = [&](const irep_idt &id)
   { return selected(id) && !inputs.count(id); };
+  if(branches.share)
+    return discover_sharing(design, local, checker, checks, branches, limit);
   auto propose = [&](proposalt edit, const contractt &supporting_facts)
   {
     if(!checker.sufficient(supporting_facts, edit.condition))
@@ -246,7 +248,7 @@ optimization_resultt optimize_properties(
   const contract_checkert checker(
     original, component, options.induction, factory, ui);
   contractt facts;
-  auto checks = checker.discover();
+  auto checks = options.share ? std::vector<obligationt>{} : checker.discover();
   for(const auto &check : checks)
     if(check.status == "PROVED")
       facts.push_back(check.clause);
@@ -254,6 +256,7 @@ optimization_resultt optimize_properties(
     throw ebmc_errort() << "Inconsistent interface facts";
   std::vector<trialt> filtered;
   branch_statst branches;
+  branches.share = options.share;
   branches.domain_limit = options.domain_limit;
   const property_optimizert optimizer(
     checker, component, facts, checks, filtered, branches, options.branch_limit,
